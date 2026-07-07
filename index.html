@@ -204,6 +204,9 @@ details[open] > summary .chev{transform:rotate(90deg);}
 .more-btn:hover{background:var(--surface-2); color:var(--ink);}
 .icon-btn{width:32px;height:32px;border:none;background:transparent;border-radius:var(--r-sm);cursor:pointer;color:var(--ink-faint);display:flex;align-items:center;justify-content:center;padding:0;}
 .icon-btn:hover{background:var(--surface-2); color:var(--ink);}
+.reorder{opacity:0; transition:opacity 120ms;}
+.task:hover .reorder{opacity:1;}
+@media (hover:none){.reorder{opacity:.5;}}
 
 /* menú contextual */
 .menu{
@@ -558,6 +561,7 @@ const IC = {
   save:'<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>',
   arrowUp:'<path d="M12 19V5M5 12l7-7 7 7"/>',
   arrowDn:'<path d="M12 5v14M5 12l7 7 7-7"/>',
+  arrowDown:'<path d="M12 5v14M19 12l-7 7-7-7"/>',
   arrowR:'<path d="M5 12h14M12 5l7 7-7 7"/>',
   back:'<path d="M19 12H5M12 19l-7-7 7-7"/>',
   pause:'<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
@@ -741,8 +745,7 @@ function taskCard(t, opts={}){
       <div class="task-title">${esc(t.title)}</div>
       ${taskChips(t, opts)}
     </div>
-    ${t.status === "hoy" && !opts.done && !opts.now ? `<button class="icon-btn" onclick="nudgeTask('${t.id}',-1)" title="Subir prioridad">${ic("arrowUp","sm")}</button>` : ""}
-    ${t.status === "hoy" && !opts.done ? `<button class="icon-btn" onclick="nudgeTask('${t.id}',1)" title="Bajar prioridad">${ic("arrowDn","sm")}</button>` : ""}
+    ${!opts.done && (t.status === "hoy" || t.status === "siguiente") ? `<button class="icon-btn reorder" onclick="taskUp('${t.id}')" title="${t.status === "hoy" ? "Subir — la primera es tu AHORA" : "Subir en la fila"}">${ic("arrowUp","sm")}</button><button class="icon-btn reorder" onclick="taskDown('${t.id}')" title="Bajar">${ic("arrowDown","sm")}</button>` : ""}
     ${opts.done ? "" : `<button class="more-btn" onclick="taskMenu(event,'${t.id}')" title="Mover / opciones">${ic("more")}</button>`}
   </div>`;
 }
@@ -894,13 +897,13 @@ function vHoy(){
     </div>`;
   }
   let fp = null;
-  if(D.focus_project !== "off"){
+  if(D.focus_project !== "none"){
     fp = D.focus_project ? projById(D.focus_project) : null;
     if(!fp && dayFresh && D.day.focus_project) fp = projById(D.day.focus_project);
     if(!fp){ const t0 = hoy.find(t => t.project_id); fp = t0 ? projById(t0.project_id) : null; }
     if(!fp){ fp = D.projects.filter(p => p.status === "activo").filter(inArea).sort((a,b) => lastActivity(b).localeCompare(lastActivity(a)))[0] || null; }
   }
-  if(D.focus_project !== "off" && (fp || D.projects.some(p => p.status === "activo"))){
+  if(D.focus_project !== "none" && (fp || D.projects.some(p => p.status === "activo"))){
     side += `<div class="side-card focus-proj" ${fp ? `onclick="selectProj('${fp.id}');setView('proyectos')"` : ""}>
       <div class="block-label" style="margin-bottom:6px; display:flex; align-items:center; justify-content:space-between;">En foco
         <button class="more-btn" style="width:28px;height:28px;" onclick="event.stopPropagation();focusMenu(event)" title="Elegir qué está en foco">${ic("more")}</button>
@@ -909,10 +912,17 @@ function vHoy(){
       ${fp.next_step ? `<div class="proj-next-line"><span class="arrow">➜</span><span>${esc(fp.next_step)}</span></div>` : ""}` : ""}
     </div>`;
   }
+  /* nudge de cierre: estático por render, desaparece cuando el día está cerrado */
+  const nudge = (new Date().getHours() >= 20 && D.day && D.day.date === todayStr() && !D.day.closed)
+    ? `<div id="closeNudge" style="background:var(--accent-soft); border-radius:var(--r-lg); padding:14px 16px; margin-bottom:14px; display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+        <span style="flex:1; min-width:200px;">🌙 El día va cerrando — tu cierre de 3 minutos te espera.</span>
+        <button class="btn btn-sm" onclick="openCloseDay()">Cerrar día</button>
+      </div>` : "";
   return `<div class="content wide"><div class="hoy-grid">
     ${hero}
     <div class="hoy-main">
       ${top}
+      ${nudge}
       ${hoy.length && showNow ? `<div style="display:flex; justify-content:flex-end; margin-bottom:8px;"><button class="btn btn-sm btn-ghost" onclick="window._focusMode=true;renderAll()" title="Muéstrame una sola cosa">¿Y ahora qué?</button></div>` : ""}
       ${hoy.length
         ? hoy.map((t,i) => taskCard(t,{now:i===0 && showNow})).join("")
@@ -1095,17 +1105,17 @@ function projDetail(p){
         <button class="btn btn-sm" onclick="addProjTask('${p.id}')">${ic("plus","sm")} Tarea</button>
       </div>
       ${tasks.map(t => taskCard(t)).join("") || `<div class="empty" style="padding:12px;">Ninguna.</div>`}
-      ${doneTasks.length ? `<details class="fold" style="margin-top:10px;">
-        <summary><div class="block-label"><span class="chev">${ic("chevR","sm")}</span>Historial — hechas <span class="count-pill">${doneTasks.length}</span></div></summary>
-        ${doneTasks.slice(0,20).map(t => taskCard(t,{done:true})).join("")}
-        ${doneTasks.length > 20 ? `<div class="hint">…y ${doneTasks.length - 20} más antiguas.</div>` : ""}
-      </details>` : ""}
+      <details class="fold" style="margin-top:10px;">
+        <summary><div class="block-label"><span class="chev">${ic("chevR","sm")}</span>Hechas del proyecto <span class="count-pill">${doneTasks.length}</span></div></summary>
+        ${doneTasks.length ? doneTasks.map(t => taskCard(t,{done:true})).join("") : `<div class="empty" style="padding:12px;">Aún nada terminado aquí — cada tachadita se guarda en este historial. 🙂</div>`}
+      </details>
     </div>
     <div class="block">
       <div class="block-label">Diario del proyecto <span class="count-pill">${notes.length}</span></div>
-      <div class="inline-add">
-        <input id="diaryInput" placeholder="Lo que pasó, lo que piensas… usa #tags si quieres (Enter)" onkeydown="if(event.key==='Enter')addDiary('${p.id}')">
-        <button class="btn btn-sm btn-accent" onclick="addDiary('${p.id}')">${ic("plus","sm")} Anotar</button>
+      <div class="inline-add" style="flex-wrap:wrap;">
+        <input id="diaryInput" placeholder="¿Qué pasó? ¿Qué piensas? Fecha automática…" onkeydown="if(event.key==='Enter')addDiary('${p.id}')">
+        <input id="diaryTagsInput" placeholder="tags, separados, por, coma" style="flex:0 1 190px;min-width:130px;" onkeydown="if(event.key==='Enter')addDiary('${p.id}')">
+        <button class="btn btn-sm btn-accent" onclick="addDiary('${p.id}')">${ic("plus","sm")} Entrada</button>
       </div>
       ${notes.length > 3
         ? `<details class="fold" open><summary><div class="block-label"><span class="chev">${ic("chevR","sm")}</span>Entradas <span class="count-pill">${notes.length}</span></div></summary>${notes.map(n => noteCard(n)).join("")}</details>`
@@ -1214,15 +1224,18 @@ function undoTask(id){
   const t = D.tasks.find(x => x.id === id); if(!t) return;
   t.status = "hoy"; t.done_at = null; markDirty();
 }
-function nudgeTask(id, dir){
-  const hoyList = D.tasks.filter(t => t.status === "hoy");
-  const pos = hoyList.findIndex(t => t.id === id);
+function reorderTask(id, dir){
+  const t = D.tasks.find(x => x.id === id); if(!t) return;
+  const group = D.tasks.filter(x => x.status === t.status);
+  const pos = group.findIndex(x => x.id === id);
   const target = pos + dir;
-  if(pos < 0 || target < 0 || target >= hoyList.length) return;
-  const gi = D.tasks.indexOf(hoyList[pos]), gj = D.tasks.indexOf(hoyList[target]);
+  if(pos < 0 || target < 0 || target >= group.length) return; /* primera/última: no pasa nada, sin regaños */
+  const gi = D.tasks.indexOf(group[pos]), gj = D.tasks.indexOf(group[target]);
   [D.tasks[gi], D.tasks[gj]] = [D.tasks[gj], D.tasks[gi]];
   markDirty();
 }
+function taskUp(id){ reorderTask(id, -1); }
+function taskDown(id){ reorderTask(id, 1); }
 function moveTask(id, st){
   if(st === "hoy" && overHoyLimit()) return;
   const t = D.tasks.find(x => x.id === id); if(!t) return;
@@ -1377,11 +1390,11 @@ function focusMenu(ev){
     `<button onclick="setFocus('${p.id}')">${D.focus_project === p.id ? "✓ " : ""}<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${projColor(p)};"></span> ${esc(p.name)}</button>`).join("");
   openCtxMenu(ev, `<button onclick="setFocus('')">${!D.focus_project ? "✓ " : ""}Automático (Claude o el más activo)</button>`
     + projBtns
-    + `<button onclick="setFocus('off')">${D.focus_project === "off" ? "✓ " : ""}Quitar el foco (ocultar tarjeta)</button>`);
+    + `<button onclick="setFocus('none')">${D.focus_project === "none" ? "✓ " : ""}Ocultar esta tarjeta</button>`);
 }
 function setFocus(pid){
   D.focus_project = pid || null; markDirty();
-  if(pid === "off") toast("Foco oculto — lo reactivas con ⭐ en cualquier proyecto");
+  if(pid === "none") toast("En foco oculto — lo recuperas con ⭐ en cualquier proyecto");
   else toast(pid ? "En foco fijado ⭐" : "En foco automático");
 }
 
@@ -1519,9 +1532,10 @@ function dropLog(pid, idx){
   p.log.splice(idx, 1); markDirty();
 }
 function addDiary(pid){
-  const el = $("diaryInput"); const txt = (el?.value || "").trim(); if(!txt) return;
-  const tags = (txt.match(/#([\p{L}\p{N}\-_]+)/gu) || []).map(s => s.slice(1).toLowerCase());
-  D.notes.unshift({ id: uid("n"), text: txt, tags, project_id: pid, area: projById(pid)?.area || null, created_at: nowISO() });
+  const el = $("diaryInput"); const text = (el?.value || "").trim(); if(!text) return;
+  const p = projById(pid);
+  const tags = ($("diaryTagsInput")?.value || "").split(",").map(s => s.trim().toLowerCase().replace(/['"`\\]/g,"").replace(/\s+/g,"-")).filter(Boolean);
+  D.notes.unshift({ id: uid("n"), text, tags, project_id: pid, area: p?.area || null, created_at: nowISO() });
   markDirty(); toast("Anotado en el diario 📓");
 }
 function addProjTask(id){
@@ -1612,14 +1626,14 @@ function openCloseDay(){
       </div></div>`).join("")}` : "";
   const inb = D.inbox;
   $("closeDayInbox").innerHTML = inb.length ? `
-    <div style="font-weight:700; margin:16px 0 8px;">📥 En tu inbox quedaron ${inb.length} sin decidir — ¿alguna era importante?</div>
-    ${inb.slice(0,5).map(i => `<div class="inbox-item"><div class="txt">${esc(i.text)}</div>
+    <div style="font-weight:700; margin:16px 0 8px;">📥 En tu inbox quedaron ${inb.length} captura${inb.length > 1 ? "s" : ""} — un vistazo para que nada se pase:</div>
+    ${inb.map(i => `<div class="inbox-item"><div class="txt">${esc(i.text)}</div>
       <div class="inbox-actions">
         <button class="btn btn-sm" onclick="inboxTo('${i.id}','hoy');openCloseDay()">${ic("arrowUp","sm")} Para mañana</button>
         <button class="btn btn-sm" onclick="inboxTo('${i.id}','siguiente');openCloseDay()">${ic("arrowR","sm")} En fila</button>
         <button class="btn btn-sm" onclick="inboxToNote('${i.id}');openCloseDay()">${ic("note","sm")} Nota</button>
-      </div></div>`).join("")}
-    ${inb.length > 5 ? `<div class="hint">…y ${inb.length - 5} más esperando en el Inbox. Pueden dormir ahí, no pasa nada.</div>` : ""}` : "";
+        <button class="icon-btn" onclick="inboxDrop('${i.id}');openCloseDay()" title="Descartar">${ic("trash","sm")}</button>
+      </div></div>`).join("")}` : "";
   openModal("closeDayModal");
 }
 
@@ -1889,6 +1903,7 @@ function normalizeD(){
   D.recurrences = D.recurrences || [];
   D.schedule = D.schedule || [];
   if(D.focus_project === undefined) D.focus_project = null;
+  if(D.focus_project === "off") D.focus_project = "none"; /* valor legado */
 }
 /* recurrentes: materializa en HOY lo que toca (una vez al día, determinista) */
 function materializeRecurrences(){
